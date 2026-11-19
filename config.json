@@ -1,0 +1,15 @@
+{
+  "budget_pln": 1500,
+  "min_price_pln": 700,
+  "models": [15],
+  "variants": ["iPhone 15", "iPhone 15 Plus", "iPhone 15 Pro", "iPhone 15 Pro Max"],
+  "queries": ["iphone 15", "iphone 15 plus", "iphone 15 pro", "iphone 15 pro max"],
+  "interval_minutes": 30,
+  "min_score_to_highlight": 70,
+  "max_highlights_per_summary": 5,
+  "max_results_per_query": 40,
+  "olx_pages_per_query": 3,
+  "olx_respect_robots": false,
+  "sources": {"olx": true, "allegro_lokalnie": true},
+  "report_limit": 60
+}

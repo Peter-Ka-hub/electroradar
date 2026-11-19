@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="pl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ElectroRadar · Twoje centrum okazji</title><link rel="stylesheet" href="/static/style.css"><script src="/static/app.js" defer></script></head>
+<body>
+<aside class="sidebar">
+  <a class="brand" href="/" aria-label="ElectroRadar strona główna"><span class="brand-icon">⌁</span><span>electro<span class="brand-light">radar</span><small>TWÓJ LOKALNY ŁOWCA OKAZJI</small></span></a>
+  <button class="primary full" id="newSearch">＋ Nowe wyszukiwanie</button>
+  <div class="side-label">TWOJE WYSZUKIWANIA <span id="searchCount">0</span></div>
+  <nav id="savedSearches" aria-label="Zapisane wyszukiwania"></nav>
+  <div class="side-label recent-label">OSTATNIE WYSZUKIWANIA</div><nav id="recentSearches" aria-label="Ostatnie wyszukiwania"></nav>
+  <div class="sidebar-bottom"><div class="local-pill"><span class="dot"></span> Działa na Twoim komputerze</div><p>Twoje ustawienia, historia i ulubione pozostają lokalnie.</p><button class="text-button" id="globalPause">Ⅱ Wstrzymaj cały monitoring</button></div>
+</aside>
+<main>
+<header class="topbar"><div class="breadcrumb">Twoje centrum okazji <span>/</span> <b>Wyszukiwania</b></div><div class="local-top"><span class="dot"></span> LOKALNIE <span class="version">v1.0</span></div></header>
+<section class="workspace">
+  <div class="page-heading"><div><p class="eyebrow">DOBRE PARAMETRY. LEPSZE DECYZJE.</p><h1 id="searchTitle">Znajdź swoją następną okazję.</h1><p class="subtitle" id="searchSubtitle">Porównuj elektronikę według swoich zasad.</p></div><div class="heading-actions"><button class="secondary" id="editSearch">⚙ Ustawienia</button><button class="primary" id="runSearch">↻ Szukaj teraz</button></div></div>
+  <div id="searchChips" class="search-chips"></div>
+  <div class="monitor-bar"><div><span class="dot" id="monitorDot"></span><strong id="monitorLabel">Monitoring wyłączony</strong><span id="nextRun" class="muted"></span></div><button id="toggleMonitor" class="text-button">▶ Wznów monitoring</button></div>
+  <div id="progressBox" class="progress-box hidden" role="status" aria-live="polite"><div class="progress-heading"><strong id="progressText">Wyszukiwanie w toku…</strong><span id="progressCount"></span></div><div class="progress-track"><div id="progressFill"></div></div><p>Możesz zamknąć tę kartę. Proces aplikacji dokończy wyszukiwanie.</p></div>
+  <div id="notice" class="notice hidden" role="status"></div>
+  <div class="stats"><div><span class="stat-icon orange">▤</span><span><small>PASUJĄCE OFERTY</small><strong id="statOffers">—</strong></span></div><div><span class="stat-icon green">＋</span><span><small>NOWE W OSTATNIM CYKLU</small><strong id="statNew">—</strong></span></div><div><span class="stat-icon blue">↘</span><span><small>ZMIANY CEN LUB KOSZTÓW</small><strong id="statChanged">—</strong></span></div><div><span class="stat-icon purple">◉</span><span><small>AKTYWNE ŹRÓDŁA</small><strong id="statSources">—</strong></span></div></div>
+  <div class="content-top"><div class="tabs" role="tablist"><button class="active" data-tab="results" role="tab" aria-selected="true">Oferty <span id="offerBadge">0</span></button><button data-tab="history" role="tab" aria-selected="false">Historia wyszukiwań</button><button data-tab="sources" role="tab" aria-selected="false">Stan portali</button></div><div id="sourceBadges" class="source-badges"></div></div>
+  <section id="resultsView">
+    <div class="filters"><label class="within-search"><span>⌕</span><input id="filterText" placeholder="Filtruj wyniki…" aria-label="Filtruj wyniki"></label><select id="filterSource" aria-label="Filtr źródła"><option value="">Wszystkie źródła</option></select><select id="filterCondition" aria-label="Filtr stanu"><option value="">Każdy stan</option><option value="used">Używane</option><option value="new">Nowe</option><option value="refurbished">Odnowione</option><option value="unknown">Stan nieznany</option></select><select id="filterModel" aria-label="Filtr modelu"><option value="">Każdy model</option></select><select id="sortBy" aria-label="Sortowanie"><option value="priority">Trafność i kompletność</option><option value="price">Cena urządzenia ↑</option><option value="price_desc">Cena urządzenia ↓</option><option value="total">Koszt całkowity ↑</option><option value="checked">Ostatnio sprawdzone</option><option value="complete">Kompletność informacji</option></select></div>
+    <div class="result-controls"><div><label><input type="checkbox" id="favoritesOnly"> ♡ Ulubione</label><label><input type="checkbox" id="showHidden"> Pokaż ukryte</label><label><input type="checkbox" id="showOld"> Starsze wyniki</label><label><input type="checkbox" id="showRejected"> Pokaż odrzucone</label></div><div><button id="compareButton" class="secondary small" disabled>Porównaj (0/4)</button><a id="exportLink" class="text-button" href="#">↓ CSV</a></div></div>
+    <p class="results-caption" id="resultsCaption"></p><div id="offers" class="offer-list"></div>
+  </section>
+  <section id="historyView" class="hidden"></section>
+  <section id="sourcesView" class="hidden"></section>
+  <footer class="workspace-footer"><span>◎ Informacje z ogłoszeń to deklaracje sprzedających.</span><span>Bez płatnych usług i bez klucza AI.</span></footer>
+</section>
+</main>
+<dialog id="searchDialog" aria-labelledby="dialogTitle"><form id="searchForm">
+  <div class="dialog-head"><div><p class="eyebrow">DOPASUJ WYSZUKIWANIE DO SIEBIE</p><h2 id="dialogTitle">Czego szukasz?</h2></div><button type="button" class="icon-button" id="closeSearch" aria-label="Zamknij formularz">×</button></div>
+  <div class="dialog-body">
+    <div class="category-grid" id="categoryButtons"></div>
+    <div class="form-grid"><label class="span2">Produkt lub fraza<input name="query" id="queryInput" required minlength="2" placeholder="np. iPhone 15, ThinkPad T14, PlayStation 5"></label><label class="span2">Nazwa wyszukiwania <span class="optional">opcjonalnie</span><input name="name" placeholder="np. Telefon do 1500 zł"></label>
+    <label>Budżet od (zł)<input name="budget_min" type="number" min="0" step="0.01" value="0" required></label><label>Budżet do (zł)<input name="budget_max" type="number" min="0" step="0.01" value="1500" required></label>
+    <label>Stan<select name="condition"><option value="any">Dowolny sprawny / nieznany</option><option value="used">Używany — wymagane potwierdzenie</option><option value="new">Nowy — wymagane potwierdzenie</option><option value="refurbished">Odnowiony — wymagane potwierdzenie</option></select></label><label>Dostawa<select name="delivery"><option value="any">Dowolna / nieznana</option><option value="shipping">Wysyłka — wymagana w ogłoszeniu</option><option value="pickup">Odbiór osobisty — wymagany w opisie</option></select></label>
+    <label>Lokalizacja<input name="location" placeholder="np. Warszawa (dokładna fraza)"></label><label>Monitoring co (minuty)<input name="interval_minutes" type="number" value="30" min="5" max="1440" required></label>
+    <label class="span2">Jasno określone alternatywy <span class="optional">oddziel przecinkami</span><input name="alternatives" placeholder="np. iPhone 15 Plus, iPhone 15 Pro"><small>Rozpoznane warianty są porównywane osobno. Fraza iPhone 15 nie włącza automatycznie Pro.</small></label></div>
+    <h3>Gdzie szukamy?</h3><div id="formSources" class="portal-options"></div>
+    <details class="advanced" open><summary>Wymagania obowiązkowe <span>brak danych także eliminuje ofertę</span></summary><div id="requirements" class="requirements-grid"></div><label>Wymagane frazy <input name="required_words" placeholder="np. dowód zakupu, gwarancja"></label></details>
+    <div class="form-grid"><label>Preferencje <span class="optional">wpływają na kolejność</span><textarea name="preferences" rows="2" placeholder="np. paragon, gwarancja, komplet"></textarea></label><label>Słowa wykluczające<textarea name="excluded_words" rows="2" placeholder="np. zamiana, rezerwacja"></textarea></label></div>
+    <div class="check-stack"><label><input type="checkbox" name="require_total_known"> Wymagaj znanego kosztu całkowitego z dostawą i opłatami</label><label><input type="checkbox" name="allow_damaged"> Uwzględniaj także jawnie uszkodzone urządzenia</label></div>
+    <p class="form-hint">Nie podajemy nieznanych kosztów jako 0 zł. Wymaganie lokalizacji, dostawy lub stanu odrzuci oferty, które nie zawierają takiej informacji.</p>
+    <p id="formError" class="form-error" role="alert"></p>
+  </div><div class="dialog-actions"><button type="button" class="secondary" id="saveMonitor">Zapisz i monitoruj</button><button type="submit" class="primary" id="submitSearch">Szukaj teraz →</button></div>
+</form></dialog>
+<dialog id="compareDialog" class="comparison-dialog" aria-labelledby="compareTitle"><div class="dialog-head"><div><p class="eyebrow">PARAMETR PO PARAMETRZE</p><h2 id="compareTitle">Porównanie ofert</h2></div><button class="icon-button" id="closeCompare" aria-label="Zamknij porównanie">×</button></div><div class="comparison-body" id="comparisonContent"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+</body></html>
