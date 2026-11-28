@@ -35,7 +35,7 @@ Log procesu: `storage/app.log`. PID: `storage/app.pid`. Druga instancja na tym s
 
 Lista zawiera zdjęcia, rozpoznane parametry, cenę, źródło, lokalizację, datę sprawdzenia, wyjaśnienie oceny i link. Dostępne są filtry, sortowanie, ulubione, ukrywanie, historia ceny i eksport CSV. Zaznacz od 2 do 4 ofert i kliknij **Porównaj**. Zakładka **Historia wyszukiwań** udostępnia migawki poprzednich cykli oraz podsumowania Markdown. **Stan portali** pokazuje postęp i błędy każdego źródła.
 
-Domyślnie widoczne są wyniki ostatniego zakończonego cyklu. Opcja **Starsze wyniki** pozwala wrócić do wcześniejszych ofert; nie są one oznaczane jako świeżo sprawdzone. Zmiana kryteriów wymaga nowego wyszukiwania. Ulubione i ukryte oferty są przypisane do danego wyszukiwania.
+Domyślnie widoczne są wyniki ostatniego zakończonego cyklu. Opcja **Starsze wyniki** pozwala wrócić do wcześniejszych ofert. Lista ofert i historia cykli mają przyciski do pobierania kolejnych stron. Panel sprawdza postęp co cztery sekundy i pobiera listę ofert ponownie po zmianie wyników lub filtrów. Zmiana kryteriów wymaga nowego wyszukiwania. Ulubione i ukryte oferty są przypisane do danego wyszukiwania.
 
 Monitoring działa bez otwartej karty, gdy działa proces aplikacji i komputer nie śpi. Stan zapisanych wyszukiwań oraz globalne wstrzymanie są zachowane po restarcie. Nie dodano automatycznego uruchamiania po włączeniu komputera.
 
@@ -57,8 +57,8 @@ Zachowano `olx_respect_robots: false` z wcześniejszej konfiguracji. Dla Allegro
 - Wymagania obowiązkowe: budżet, produkt lub wskazane alternatywy, stan, lokalizacja, dostawa, wykluczenia i określone parametry. Domyślnie odrzucane są jawne uszkodzenia, blokady aktywacji, akcesoria, pudełka, części, usługi i oferty podające ratę zamiast ceny zakupu.
 - Preferencje: dopasowanie opcjonalnych fraz, oddzielone od wymagań.
 - Ryzyka i kompletność: brak danych jest nieznany, a nie zerem ani potwierdzeniem dobrego stanu. Naprawy, słaba bateria i podejrzanie niska cena są pokazane oddzielnie.
-- Opłacalność: mediana co najmniej **pięciu innych** unikalnych ofert o tej samej rozpoznanej konfiguracji i stanie. Podstawa i liczebność są podane przy ofercie. Dla laptopów wymagany jest dokładny CPU, RAM, dysk, GPU, ekran i model; dla monitorów model, przekątna, rozdzielczość, Hz i matryca; dla konsol wersja, pamięć i liczba padów; dla telefonów model i pamięć. Nieznana konfiguracja albo stan wyłącza automatyczną cenę odniesienia.
-- Koszt całkowity jest znany tylko wtedy, gdy znane są cena urządzenia, dostawa i opłaty kupującego. Brakujących kosztów nie przyjmujemy jako 0 zł. Gdy porównujemy ceny urządzenia bez kosztów, podstawa jest wyraźnie opisana. Opcja wymagania znanego kosztu całkowitego odrzuci niepełne oferty.
+- Opłacalność: mediana co najmniej **pięciu innych** unikalnych ofert o tej samej rozpoznanej konfiguracji i stanie. Próba obejmuje bieżący cykl oraz najnowszą obserwację każdego ogłoszenia z ostatnich 30 dni dla danej kategorii i wybranych portali. Może zawierać ceny poza budżetem i pochodzić z innych zapisanych wyszukiwań. OLX pobiera też po jednej stronie na frazę bez limitu budżetu. Panel pokazuje podstawę, liczebność, daty i zakres cen próby. Dla laptopów wymagany jest dokładny CPU, RAM, dysk, GPU, ekran i model, dla monitorów model, przekątna, rozdzielczość, Hz i matryca, dla konsol wersja, pamięć i liczba padów, a dla telefonów model i pamięć. Nieznana konfiguracja albo stan wyłącza automatyczną cenę odniesienia.
+- Koszt całkowity jest znany, gdy w odczytanych danych są cena urządzenia, koszt dostawy i opłaty kupującego. Opisy OLX i karty Allegro Lokalnie mogą podawać obie kwoty, lecz część ofert pokazuje je dopiero przy zakupie. Opcja wymagania znanego kosztu całkowitego odrzuca oferty bez tych danych. Podstawa porównania cen wskazuje, czy uwzględnia koszty.
 
 Rozpoznawanie jest deterministyczne i oparte na tekście oraz polach portali. Nie jest pełnym katalogiem wszystkich modeli. Nie analizuje zdjęć, IMEI, numerów seryjnych ani autentyczności deklaracji. Nie rozstrzyga każdej niejednoznacznej negacji w opisie. Nie ma pełnego skanu wszystkich stron ani potwierdzenia, że ogłoszenie wciąż jest dostępne poza ostatnim sprawdzeniem.
 
@@ -77,6 +77,7 @@ Kategorie i ich pola opisuje `market/models.py`; rozpoznawanie, wymagania i por�
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
+node --test tests/test_panel.js
 ```
 
 Testy obejmują rozpoznawanie modeli i konfiguracji czterech kategorii, wymagania i preferencje, ceny z groszami, nieznane koszty, wykrywanie akcesoriów/uszkodzeń/rat, minimalną próbę do mediany, niskie ceny, deduplikację, migracje i kopie, historię cen i wyników, zachowanie ulubionych, niezależność wyszukiwań, awarię jednego źródła, monitoring bez GUI oraz lokalne API.

@@ -2,12 +2,21 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 import logging
 from pathlib import Path
+import sqlite3
 import threading
 
 from .models import now
 from .analysis import evaluate, compare_prices
 from .providers import PROVIDERS, SOURCE_NAMES
 from .providers.base import SourceResult
+
+
+SCHEDULER_INTERVAL = 4
+PRICE_SAMPLE_DAYS = 30
+
+
+class RunStartError(RuntimeError):
+    pass
 
 
 class SearchService:
@@ -22,6 +31,7 @@ class SearchService:
         self.stop_event = threading.Event()
         self.paused = bool(store.setting('monitoring_paused'))
         self.scheduler = None
+        self._queue_check = (None, False)
 
     def start(self):
         self.store.recover()
@@ -30,31 +40,83 @@ class SearchService:
 
     def stop(self):
         self.stop_event.set()
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        if self.scheduler is not None and self.scheduler.ident is not None:
+            self.scheduler.join()
+        self.pool.shutdown(wait=True, cancel_futures=True)
 
-    def trigger(self, sid):
+    def set_paused(self, paused):
+        with self.lock:
+            self.store.setting('monitoring_paused', paused)
+            self.paused = paused
+
+    def scheduler_status(self):
+        last_checked_at, retrying = self._queue_check
+        if not self.scheduler or not self.scheduler.is_alive() or self.stop_event.is_set():
+            status = 'failed'
+        elif self.paused:
+            status = 'paused'
+        elif retrying:
+            status = 'retrying'
+        elif last_checked_at is None:
+            status = 'starting'
+        else:
+            status = 'running'
+        return {'status': status, 'last_checked_at': last_checked_at}
+
+    def trigger(self, sid, *, scheduled=False):
         with self.lock:
             if sid in self.running:
                 return self.running[sid]
+            if self.stop_event.is_set():
+                raise RunStartError('Aplikacja jest zatrzymywana. Cykl nie został uruchomiony.')
             search = self.store.search(sid)
+            # Kolejka mogła się zmienić od odczytu listy przez harmonogram.
+            if scheduled and (self.paused or not search['enabled'] or
+                              (search['next_run'] and search['next_run'] > now())):
+                return None
             rid = self.store.create_run(sid, search['settings'])
             self.running[sid] = rid
-            with self.store.connect() as db:
-                next_run = (datetime.now(timezone.utc) + timedelta(minutes=search['interval_minutes'])).isoformat(timespec='seconds')
-                db.execute('UPDATE app_searches SET next_run=? WHERE id=?', (next_run, sid))
-            self.pool.submit(self._execute, sid, rid, search)
+            try:
+                with self.store.connect() as db:
+                    next_run = datetime.now(timezone.utc) + timedelta(minutes=search['interval_minutes'])
+                    db.execute('UPDATE app_searches SET next_run=? WHERE id=?',
+                               (next_run.isoformat(timespec='seconds'), sid))
+                    self.pool.submit(self._execute, sid, rid, search)
+            except Exception as exc:
+                self.running.pop(sid, None)
+                logging.exception('Nie udało się przekazać cyklu %s do wykonania', rid)
+                message = 'Nie udało się uruchomić cyklu. Możesz ponowić próbę.'
+                try:
+                    self.store.mark_run_not_started(rid, message)
+                except sqlite3.Error:
+                    logging.exception('Nie udało się zapisać stanu nieuruchomionego cyklu %s', rid)
+                raise RunStartError(message) from exc
             return rid
 
     def _schedule(self):
         while not self.stop_event.is_set():
             if not self.paused:
-                for search in self.store.searches():
-                    if search['enabled'] and (not search['next_run'] or search['next_run'] <= now()):
-                        try:
-                            self.trigger(search['id'])
-                        except Exception:
-                            logging.exception('Nie udało się uruchomić monitoringu %s', search['id'])
-            self.stop_event.wait(4)
+                self._check_queue()
+            self.stop_event.wait(SCHEDULER_INTERVAL)
+
+    def _check_queue(self):
+        last_checked_at, _ = self._queue_check
+        try:
+            searches = self.store.searches()
+        except sqlite3.OperationalError:
+            self._queue_check = (last_checked_at, True)
+            logging.warning('Błąd odczytu kolejki monitoringu. Ponowię próbę.', exc_info=True)
+            return
+
+        retrying = False
+        for search in searches:
+            if search['enabled'] and (not search['next_run'] or search['next_run'] <= now()):
+                try:
+                    self.trigger(search['id'], scheduled=True)
+                except Exception:
+                    retrying = True
+                    logging.exception('Nie udało się uruchomić monitoringu %s', search['id'])
+        self._queue_check = (last_checked_at if retrying else now(), retrying)
 
     def _source(self, source, settings, rid):
         def progress(message, fetched=0):
@@ -67,6 +129,10 @@ class SearchService:
             return SourceResult(status='unavailable', message=f'{type(exc).__name__}: {str(exc)[:350]}')
 
     def _execute(self, sid, rid, search):
+        with self.lock:
+            # Wątek czeka na zatwierdzenie terminu. Po wycofaniu zapisu cykl nie startuje.
+            if self.running.get(sid) != rid:
+                return
         settings = search['settings']
         try:
             self.store.update_run(rid, status='running')
@@ -85,7 +151,14 @@ class SearchService:
                         all_offers[(listing.source, listing.external_id)] = (listing, evaluation)
                     self.store.source_update(rid, source, result.status, result.message, result.fetched, accepted)
                     statuses[source] = result.status
-            items = compare_prices(list(all_offers.values()), settings['category'])
+            items = list(all_offers.values())
+            if any(evaluation['accepted'] for _, evaluation in items):
+                as_of = datetime.now(timezone.utc)
+                since = as_of - timedelta(days=PRICE_SAMPLE_DAYS)
+                history = self.store.recent_price_observations(
+                    settings['category'], settings['sources'], since.isoformat(timespec='seconds'),
+                    as_of.isoformat(timespec='seconds'))
+                compare_prices(items, settings['category'], history)
             new, changed = self.store.save_results(sid, rid, items)
             statuses_values = list(statuses.values())
             status = 'completed' if all(v == 'ok' for v in statuses_values) else 'partial' if any(v in ('ok', 'partial') for v in statuses_values) else 'failed'

@@ -28,6 +28,8 @@ from bs4 import BeautifulSoup
 from curl_cffi import requests as curl_requests
 from curl_cffi.requests.exceptions import RequestException as CurlRequestException
 
+from market.instance import DataDirectoryBusy, lock_data_directory
+
 BASE = Path(__file__).resolve().parent
 DATA = BASE / "storage"
 AGENT = "iPhoneOkazje/1.0 (+monitor prywatny; 1 request / query / 30 min)"
@@ -504,6 +506,11 @@ def demo(cfg: dict) -> None:
 
 
 def run_once(cfg: dict) -> Path:
+    with lock_data_directory(DATA):
+        return _run_once(cfg)
+
+
+def _run_once(cfg: dict) -> Path:
     conn = get_db()
     diagnostics = io.StringIO()
     handler = logging.StreamHandler(diagnostics)
@@ -535,29 +542,36 @@ def run_once(cfg: dict) -> Path:
 
 
 def main():
+    global DATA
     parser = argparse.ArgumentParser(description="Rodzina iPhone 15 — podsumowania w folderze i ranking okazji")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--once", action="store_true", help="Jednorazowe sprawdzenie")
     mode.add_argument("--loop", action="store_true", help="Sprawdzanie co N minut")
     mode.add_argument("--demo", action="store_true", help="Pokaż przykładowe wyniki bez internetu")
+    parser.add_argument("--data-dir", type=Path, default=DATA)
     args = parser.parse_args()
+    DATA = args.data_dir.resolve()
     cfg = json.loads((BASE / "config.json").read_text(encoding="utf-8"))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s", datefmt="%H:%M:%S")
-    if args.demo:
-        demo(cfg)
-    elif args.once:
-        run_once(cfg)
-    else:
-        print(f"Monitoring uruchomiony (co {cfg['interval_minutes']} minut). Ctrl+C kończy.")
-        try:
-            while True:
+    try:
+        if args.demo:
+            demo(cfg)
+        elif args.once:
+            run_once(cfg)
+        else:
+            with lock_data_directory(DATA):
+                print(f"Monitoring uruchomiony (co {cfg['interval_minutes']} minut). Ctrl+C kończy.")
                 try:
-                    run_once(cfg)
-                except Exception:
-                    logging.exception("Błąd cyklu — spróbuję ponownie później")
-                time.sleep(max(15, cfg["interval_minutes"]) * 60)
-        except KeyboardInterrupt:
-            print("\nMonitoring zatrzymany")
+                    while True:
+                        try:
+                            _run_once(cfg)
+                        except Exception:
+                            logging.exception("Błąd cyklu — spróbuję ponownie później")
+                        time.sleep(max(15, cfg["interval_minutes"]) * 60)
+                except KeyboardInterrupt:
+                    print("\nMonitoring zatrzymany")
+    except DataDirectoryBusy as exc:
+        raise SystemExit(str(exc)) from None
 
 
 if __name__ == "__main__":

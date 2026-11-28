@@ -1,50 +1,86 @@
 import re
+from itertools import takewhile
 from urllib.parse import quote, urljoin, urlsplit
 from bs4 import BeautifulSoup
 from curl_cffi import requests
 from curl_cffi.requests.exceptions import RequestException
 
-from ..models import Listing, money, canonical_url, norm
-from .base import SourceResult, queries
+from ..models import Listing, canonical_url, norm
+from .base import BUYER_FEES, SHIPPING, SourceResult, exact_amount, explicit_costs, queries
+
+
+def listing_card(anchor, url):
+    fallback = anchor
+    for node in (anchor, *list(anchor.parents)[:4]):
+        if node.name in ('body', 'html', '[document]'):
+            break
+        links = node.select('a[href*="/oferta/"]')
+        if any(canonical_url(urljoin(url, link['href'])) != url for link in links):
+            break
+        if node.name in ('article', 'li') or 'mlc-itembox' in node.get('class', []):
+            return node
+        if fallback is anchor and re.search(r'zł|\bPLN\b|\blicytacja\b', node.get_text(' ', strip=True), re.I):
+            fallback = node
+    return fallback
+
+
+def device_price(card):
+    for tag in card.select('.mlc-itembox__price__offer-price, [itemprop="price"]'):
+        if tag.name not in ('del', 's', 'strike') and not tag.find_parent(['del', 's', 'strike']):
+            price = exact_amount(tag.get('content') or tag.get_text(' ', strip=True), currency_required=False)
+            if price is not None:
+                return price
+
+    prices, labelled = set(), set()
+    for node in card.find_all(string=True):
+        if not node.strip() or node.find_parent(['h1', 'h2', 'h3', 'h4', 'del', 's', 'strike', 'script', 'style']):
+            continue
+        containers = [norm(tag.get_text(' ', strip=True))
+                      for tag in takewhile(lambda tag: tag is not card, node.parents)]
+        if any(re.match(rf'^(?:{SHIPPING}|{BUYER_FEES})\b', fragment) for fragment in containers):
+            continue
+        for fragment in [norm(node).strip(), *containers]:
+            prefix = re.match(r'^(?:kup teraz|ogloszenie|cena)\s*:?\s*', fragment)
+            price = exact_amount(fragment[prefix.end():] if prefix else fragment)
+            if price is not None:
+                (labelled if prefix else prices).add(price)
+    candidates = labelled or prices
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 def from_html(markup):
     soup = BeautifulSoup(markup, 'html.parser')
     offers, seen = [], set()
     anchors = soup.select('a[href*="/oferta/"]')
+    auctions, unreadable = False, False
     for a in anchors:
         url = canonical_url(urljoin('https://allegrolokalnie.pl', a.get('href', '')))
         if urlsplit(url).hostname not in ('allegrolokalnie.pl', 'www.allegrolokalnie.pl') or url in seen:
             continue
         heading = a.find(['h2', 'h3', 'h4'])
         title = (heading.get_text(' ', strip=True) if heading else a.get('title') or a.get('aria-label') or a.get_text(' ', strip=True))
-        card = a
-        for _ in range(5):
-            if card is None:
-                break
-            if 'zł' in card.get_text(' ', strip=True) and len(card.get_text(' ', strip=True)) < 2500:
-                break
-            card = card.parent
-        if card is None:
-            continue
+        card = listing_card(a, url)
         full = card.get_text(' ', strip=True)
-        if re.search(r'licytacja', norm(full)) and not re.search(r'kup teraz', norm(full)):
+        if re.search(r'\blicytacja\b', norm(full)) and not re.search(r'\bkup teraz\b', norm(full)):
+            auctions = True
             continue
-        price_tag = card.select_one('.mlc-itembox__price__offer-price, [itemprop="price"]')
-        price = money(price_tag.get('content') or price_tag.get_text(' ', strip=True)) if price_tag else money(re.split('Kup teraz|Ogłoszenie', full, flags=re.I)[-1])
+        price = device_price(card)
         if price is None or price <= 0 or not title:
+            unreadable = True
             continue
         image = card.find('img')
         location = card.select_one('[class*="location"]')
         state = matched_state(full)
         shipping = 'shipping' if re.search(r'dostawa|przesylk|wysylk', norm(full)) else 'unknown'
+        shipping_cost, fees = explicit_costs(card)
         seen.add(url)
         offers.append(Listing('allegro_lokalnie', a.get('data-card-analytics-click') or url.rsplit('/', 1)[-1],
             title, url, price, description=full, image_url=(image.get('src') or image.get('data-src') or '') if image else '',
             location=location.get_text(' ', strip=True) if location else '', condition=state, delivery=shipping,
+            shipping_cost=shipping_cost, fees=fees,
             raw_specs={'description_scope': 'Karta wyników wyszukiwania, bez pełnego opisu sprzedawcy'}))
     # Pusty parser przy obecnych kartach to awaria integracji, a nie brak ofert.
-    if anchors and not offers:
+    if anchors and not offers and (unreadable or not auctions):
         raise ValueError('Wyniki zawierają karty ofert, lecz parser nie odczytał cen/tytułów.')
     if not anchors and not re.search(r'brak ofert|nie znale|nie ma ofert|0 ofert', norm(soup.get_text(' ', strip=True))):
         raise ValueError('Brak rozpoznanej listy ofert — możliwa blokada lub zmiana HTML.')

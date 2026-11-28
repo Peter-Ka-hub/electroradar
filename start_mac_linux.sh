@@ -7,4 +7,4 @@ fi
 if ! .venv/bin/python -c 'import flask, requests, bs4, curl_cffi' >/dev/null 2>&1; then
   .venv/bin/python -m pip install -r requirements.txt
 fi
-exec .venv/bin/python -u app.py
+exec .venv/bin/python -u app.py "$@"

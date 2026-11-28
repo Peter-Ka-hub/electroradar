@@ -15,7 +15,13 @@
 <section class="workspace">
   <div class="page-heading"><div><p class="eyebrow">DOBRE PARAMETRY. LEPSZE DECYZJE.</p><h1 id="searchTitle">Znajdź swoją następną okazję.</h1><p class="subtitle" id="searchSubtitle">Porównuj elektronikę według swoich zasad.</p></div><div class="heading-actions"><button class="secondary" id="editSearch">⚙ Ustawienia</button><button class="primary" id="runSearch">↻ Szukaj teraz</button></div></div>
   <div id="searchChips" class="search-chips"></div>
-  <div class="monitor-bar"><div><span class="dot" id="monitorDot"></span><strong id="monitorLabel">Monitoring wyłączony</strong><span id="nextRun" class="muted"></span></div><button id="toggleMonitor" class="text-button">▶ Wznów monitoring</button></div>
+  <div class="monitor-bar">
+    <div>
+      <div><span class="dot" id="monitorDot"></span><strong id="monitorLabel">Monitoring wyłączony</strong><span id="nextRun" class="muted"></span></div>
+      <div><span id="schedulerLabel" class="status-tag" role="status">Sprawdzanie harmonogramu…</span><span id="schedulerLastCheck" class="muted"></span></div>
+    </div>
+    <button id="toggleMonitor" class="text-button" disabled>▶ Wznów monitoring</button>
+  </div>
   <div id="progressBox" class="progress-box hidden" role="status" aria-live="polite"><div class="progress-heading"><strong id="progressText">Wyszukiwanie w toku…</strong><span id="progressCount"></span></div><div class="progress-track"><div id="progressFill"></div></div><p>Możesz zamknąć tę kartę. Proces aplikacji dokończy wyszukiwanie.</p></div>
   <div id="notice" class="notice hidden" role="status"></div>
   <div class="stats"><div><span class="stat-icon orange">▤</span><span><small>PASUJĄCE OFERTY</small><strong id="statOffers">—</strong></span></div><div><span class="stat-icon green">＋</span><span><small>NOWE W OSTATNIM CYKLU</small><strong id="statNew">—</strong></span></div><div><span class="stat-icon blue">↘</span><span><small>ZMIANY CEN LUB KOSZTÓW</small><strong id="statChanged">—</strong></span></div><div><span class="stat-icon purple">◉</span><span><small>AKTYWNE ŹRÓDŁA</small><strong id="statSources">—</strong></span></div></div>
@@ -23,6 +29,7 @@
   <section id="resultsView">
     <div class="filters"><label class="within-search"><span>⌕</span><input id="filterText" placeholder="Filtruj wyniki…" aria-label="Filtruj wyniki"></label><select id="filterSource" aria-label="Filtr źródła"><option value="">Wszystkie źródła</option></select><select id="filterCondition" aria-label="Filtr stanu"><option value="">Każdy stan</option><option value="used">Używane</option><option value="new">Nowe</option><option value="refurbished">Odnowione</option><option value="unknown">Stan nieznany</option></select><select id="filterModel" aria-label="Filtr modelu"><option value="">Każdy model</option></select><select id="sortBy" aria-label="Sortowanie"><option value="priority">Trafność i kompletność</option><option value="price">Cena urządzenia ↑</option><option value="price_desc">Cena urządzenia ↓</option><option value="total">Koszt całkowity ↑</option><option value="checked">Ostatnio sprawdzone</option><option value="complete">Kompletność informacji</option></select></div>
     <div class="result-controls"><div><label><input type="checkbox" id="favoritesOnly"> ♡ Ulubione</label><label><input type="checkbox" id="showHidden"> Pokaż ukryte</label><label><input type="checkbox" id="showOld"> Starsze wyniki</label><label><input type="checkbox" id="showRejected"> Pokaż odrzucone</label></div><div><button id="compareButton" class="secondary small" disabled>Porównaj (0/4)</button><a id="exportLink" class="text-button" href="#">↓ CSV</a></div></div>
+    <button class="secondary small hidden" id="backToLive">Wróć do bieżących wyników</button>
     <p class="results-caption" id="resultsCaption"></p><div id="offers" class="offer-list"></div>
   </section>
   <section id="historyView" class="hidden"></section>
@@ -42,8 +49,8 @@
     <h3>Gdzie szukamy?</h3><div id="formSources" class="portal-options"></div>
     <details class="advanced" open><summary>Wymagania obowiązkowe <span>brak danych także eliminuje ofertę</span></summary><div id="requirements" class="requirements-grid"></div><label>Wymagane frazy <input name="required_words" placeholder="np. dowód zakupu, gwarancja"></label></details>
     <div class="form-grid"><label>Preferencje <span class="optional">wpływają na kolejność</span><textarea name="preferences" rows="2" placeholder="np. paragon, gwarancja, komplet"></textarea></label><label>Słowa wykluczające<textarea name="excluded_words" rows="2" placeholder="np. zamiana, rezerwacja"></textarea></label></div>
-    <div class="check-stack"><label><input type="checkbox" name="require_total_known"> Wymagaj znanego kosztu całkowitego z dostawą i opłatami</label><label><input type="checkbox" name="allow_damaged"> Uwzględniaj także jawnie uszkodzone urządzenia</label></div>
-    <p class="form-hint">Nie podajemy nieznanych kosztów jako 0 zł. Wymaganie lokalizacji, dostawy lub stanu odrzuci oferty, które nie zawierają takiej informacji.</p>
+    <div class="check-stack"><label><input type="checkbox" name="require_total_known" aria-describedby="totalCostHint"> Wymagaj znanego kosztu całkowitego z dostawą i opłatami</label><label><input type="checkbox" name="allow_damaged"> Uwzględniaj także jawnie uszkodzone urządzenia</label></div>
+    <p class="form-hint" id="totalCostHint">OLX i Allegro Lokalnie mogą nie podawać obu kwot w wynikach. Ten filtr zostawia tylko oferty z podanym kosztem dostawy i opłatami. Przed zakupem potwierdź kwoty w podsumowaniu zamówienia.</p>
     <p id="formError" class="form-error" role="alert"></p>
   </div><div class="dialog-actions"><button type="button" class="secondary" id="saveMonitor">Zapisz i monitoruj</button><button type="submit" class="primary" id="submitSearch">Szukaj teraz →</button></div>
 </form></dialog>

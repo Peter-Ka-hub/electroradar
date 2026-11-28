@@ -7,5 +7,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-.venv\Scripts\python.exe -u app.py
+.venv\Scripts\python.exe -u app.py %*
+if errorlevel 1 exit /b %errorlevel%
 pause

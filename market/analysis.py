@@ -5,7 +5,35 @@ from statistics import median
 
 from .models import CATEGORIES, norm
 
-PHONE = r'\biphone\s*[- ]?(\d{1,2})(?!\d)(?:\s*(pro\s*max|pro|plus|mini)\b)?'
+PHONE = r'\biphone\s*[- ]?(\d{1,2})(?:\s*(pro\s*max|pro|plus|mini|e))?\b'
+THINKPAD = re.compile(
+    r'\b(?P<family>thinkpad\s+[a-z]\d{2,3}[a-z]?)\b'
+    r'(?:\s+(?:gen(?:eracja)?\.?|g)\s*(?P<generation>\d{1,2})\b)?'
+)
+
+MEMORY_FIELDS = {
+    'phones': {'ram_gb': 'rammemory_phones', 'storage_gb': 'builtinmemory_phones'},
+    'laptops': {'ram_gb': 'ramsize_laptops', 'storage_gb': 'disksize_laptops'},
+}
+UNLABELLED_STORAGE_SIZES = {
+    'phones': {32, 64, 128, 256, 512, 1024, 2048},
+    'laptops': {128, 256, 480, 500, 512, 960, 1000, 1024, 2000, 2048, 3072, 4096},
+}
+MEMORY_SIZE = r'(?<!\w)(?<!\d[.,])[1-9]\d{0,3}\s*(?:gb|tb)\b'
+DDR = r'(?:lp)?ddr[2-5]?[lx]?'
+RAM_LABEL = rf'(?:(?:pamiec\s+)?ram(?:\s+{DDR})?|{DDR})'
+STORAGE_LABEL = (r'(?:pamiec(?:\s+(?:wbudowana|wewnetrzna))?(?!\s+ram\b)'
+                 r'|pojemnosc|storage|rom|dysk(?:\s+(?:ssd|hdd|nvme))?|ssd|hdd|nvme)')
+MEMORY_LABEL = rf'\b(?:{RAM_LABEL}|{STORAGE_LABEL})\b'
+MEMORY_DECLARATION = re.compile(
+    rf'(?P<prefix>{MEMORY_LABEL})\s*[:=\-]?\s*(?P<after>{MEMORY_SIZE})'
+    rf'|(?P<before>{MEMORY_SIZE})\s*(?P<suffix>{MEMORY_LABEL})(?!\s*[:=])'
+)
+SCREEN_FAULT = re.compile(
+    r'\b(?P<no_image>brak\s+obrazu|(?:ekran|wyswietlacz|matryca)\s+nie\s+(?:pokazuje|wyswietla)\s+obrazu)\b'
+    r'|\b(?:(?:matryca|ekran|wyswietlacz)\s+(?:sie\s+rozlal\w*|rozlal\w*\s+sie)'
+    r'|rozlan[ay]\s+(?:matryca|ekran|wyswietlacz))\b'
+)
 
 
 def matched(pattern, text, group=1):
@@ -23,22 +51,73 @@ def number(pattern, text):
     return float(value.replace(',', '.')) if value else None
 
 
+def capacity_gb(size):
+    return int(size[:-2]) * (1024 if size.endswith('tb') else 1)
+
+
+def memory_mentions(text):
+    """Oddziel deklaracje z etykietą od wartości bez etykiety."""
+    fields = {'ram_gb': set(), 'storage_gb': set()}
+
+    def collect(match):
+        label = match['prefix'] or match['suffix']
+        size = match['after'] or match['before']
+        if re.fullmatch(RAM_LABEL, label):
+            if size.endswith('gb'):
+                fields['ram_gb'].add(capacity_gb(size))
+        else:
+            fields['storage_gb'].add(capacity_gb(size))
+        return ' | '
+
+    # Liczba z etykietą RAM nie jest kandydatem na pojemność dysku ani odwrotnie.
+    unlabelled = MEMORY_DECLARATION.sub(collect, text)
+    return fields, {capacity_gb(match[0]) for match in re.finditer(MEMORY_SIZE, unlabelled)}
+
+
+def extract_memory(listing, category):
+    title, title_sizes = memory_mentions(norm(listing.title))
+    description, description_sizes = memory_mentions(norm(listing.description))
+    claims = {}
+    for field, portal_key in MEMORY_FIELDS[category].items():
+        values = title[field] | description[field]
+        structured = re.fullmatch(MEMORY_SIZE, norm(listing.raw_specs.get(portal_key)).strip())
+        if structured and (field == 'storage_gb' or structured[0].endswith('gb')):
+            values.add(capacity_gb(structured[0]))
+        if field == 'storage_gb':
+            # Dawny zapis w tytułach, np. „iPhone 15 128 GB”. Same liczby w opisie
+            # laptopa są słabszą wskazówką i mają znaczenie tylko jako ostatnia możliwość.
+            standard_sizes = UNLABELLED_STORAGE_SIZES[category]
+            values.update(title_sizes & standard_sizes)
+            if not values and category == 'laptops':
+                values.update(description_sizes & standard_sizes)
+        if len(values) == 1:
+            claims[field] = values.pop()
+    return claims
+
+
 def product_model(text, category):
     text = norm(text)
     if category == 'phones':
         m = re.search(PHONE, text)
         if m:
             suffix = re.sub(r'\s+', ' ', m.group(2) or '').replace('promax', 'pro max')
+            if suffix == 'e':
+                return f'iPhone {m.group(1)}e'
             return f'iPhone {m.group(1)}' + (' ' + suffix.title() if suffix else '')
-        m = re.search(r'\b(?:samsung\s+)?(?:galaxy\s+)?([sa]\d{2})(?:\s*(ultra|plus|fe)|\s*(\+))?\b', text)
+        m = re.search(r'\b(?:samsung\s+)?(?:galaxy\s+)?([sa]\d{2})(?:\s*(ultra|plus|fe)\b|(\+)|\b)', text)
         if m:
-            return 'Samsung Galaxy ' + m.group(1).upper() + (' ' + (m.group(2) or m.group(3)).title() if m.group(2) or m.group(3) else '')
+            suffix = 'plus' if m.group(3) else m.group(2)
+            return f'Samsung Galaxy {m.group(1).upper()}' + (f' {suffix.title()}' if suffix else '')
         m = re.search(r'\bpixel\s*(\d{1,2}a?)(?:\s*(pro\s*xl|pro|xl))?\b', text)
         if m:
             return 'Google Pixel ' + m.group(1) + (' ' + m.group(2).title() if m.group(2) else '')
     elif category == 'laptops':
+        thinkpad = THINKPAD.search(text)
+        if thinkpad:
+            family = ' '.join(thinkpad['family'].split()).upper()
+            generation = thinkpad['generation']
+            return f'{family} GEN {int(generation)}' if generation else family
         patterns = [r'(macbook\s+(?:air|pro)(?:\s+\d{2})?(?:\s+m[1-5](?:\s+(?:pro|max))?)?(?:\s+20\d{2})?)',
-                    r'(thinkpad\s+[a-z]\d{2,3}[a-z]?(?:\s+(?:gen\s*)?\d{1,2})?)',
                     r'(?:dell\s+)?(latitude\s+\d{4})', r'(?:dell\s+)?(xps\s+\d{2,4})',
                     r'(?:hp\s+)?((?:elitebook|probook)\s+\d{3,4}\s*g\d{1,2})',
                     r'(?:lenovo\s+)?(legion\s+[a-z0-9-]+)']
@@ -64,7 +143,6 @@ def product_model(text, category):
 
 
 def extract_specs(listing, category):
-    title = norm(listing.title)
     text = norm(listing.title + ' ' + listing.description + ' ' + ' '.join(f'{k}: {v}' for k, v in listing.raw_specs.items() if v))
     specs = dict(listing.specs)
     model = product_model(listing.title, category)
@@ -73,19 +151,19 @@ def extract_specs(listing, category):
     def put(key, value):
         if value is not None and value != '':
             specs.setdefault(key, value)
+    if category in MEMORY_FIELDS:
+        for key in MEMORY_FIELDS[category]:
+            specs.pop(key, None)
+        specs.update(extract_memory(listing, category))
     if category == 'phones':
-        storage = number(r'\b(32|64|128|256|512|1024)\s*gb\b', title)
-        if storage is None:
-            storage = number(r'(?:pamiec|pojemnosc|storage|builtinmemory)[^\d]{0,24}(32|64|128|256|512|1024)\s*gb', text)
-        put('storage_gb', storage or (1024 if re.search(r'\b1\s*tb\b', text) else None))
-        put('ram_gb', number(r'(\d{1,2})\s*gb\s*ram', text) or number(r'\bram\s*[:\-]?\s*(\d{1,2})\s*gb', text))
         put('battery_pct', number(r'(?:bateri[aeyi]|kondycj[ai]|battery|bh)[^\d]{0,28}(100|[6-9]\d)\s*%', text)
             or number(r'(100|[6-9]\d)\s*%[^.]{0,20}(?:bateri|kondycj|battery|bh)', text))
         if re.search(r'\b(?:bez|brak)\s+blokad[ay]?\s*(?:icloud|aktywacji)|icloud\s*(?:wylogowany|wylaczony)|find\s*my\s*(?:off|wylacz)', text):
             put('activation_lock', 'brak (deklaracja)')
         elif re.search(r'blokad[aye]\s*(?:icloud|aktywacji)|icloud\s*lock|zablokowan', text):
             put('activation_lock', 'blokada')
-        if re.search(r'nieoryginaln|wymienion[ayoe]\s+(?:ekran|bateri|wyswietlacz)', text):
+        if re.search(r'nieoryginaln|wymienion[ayoe]\s+(?:ekran|bateri|wyswietlacz)'
+                     r'|\b(?:ekran|wyswietlacz|matryca|bateria)\s+wymienion[ayoe]\b', text):
             put('repairs', 'naprawy / wymiana części')
         elif re.search(r'nie\s*(?:byl|byla)?\s*naprawian|bez\s+napraw|wszystkie\s+czesci\s+oryginalne', text):
             put('repairs', 'bez napraw (deklaracja)')
@@ -95,9 +173,6 @@ def extract_specs(listing, category):
         cpu = cpu or matched(r'\b((?:amd\s+)?ryzen\s*[3579]\s*\d{4,5}[a-z]{0,3})\b', text)
         cpu = cpu or matched(r'\b((?:apple\s+)?m[1-5](?:\s+(?:pro|max|ultra))?)\b', text)
         put('cpu', re.sub(r'\s+', ' ', cpu).upper() if cpu else None)
-        put('ram_gb', number(r'(\d{1,3})\s*gb\s*(?:ram|ddr)', text) or number(r'\bram\s*[:\-]?\s*(\d{1,3})\s*gb', text))
-        storage = number(r'(128|256|480|500|512|960|1000|1024|2000|2048)\s*gb', text)
-        put('storage_gb', storage or ((number(r'([1-4])\s*tb\b', text) or 0) * 1024 or None))
         gpu = matched(r'\b((?:rtx|gtx)\s*\d{3,4}(?:\s*(?:ti|super))?)\b', text)
         gpu = gpu or matched(r'\b((?:radeon\s*)?(?:rx\s*\d{3,4}[a-z]*|iris\s*xe|uhd\s*\d{3}|intel\s*hd\s*\d{3,4}))\b', text)
         put('gpu', gpu.upper() if gpu else None)
@@ -141,6 +216,25 @@ def has_phrase(phrase, text):
     return re.search(r'(?<!\w)' + re.escape(norm(phrase)) + r'(?!\w)', norm(text)) is not None
 
 
+def _matches_product(phrase, expected_model, actual_model, text):
+    if not expected_model:
+        terms = [word for word in re.findall(r'[\w+-]+', norm(phrase)) if len(word) > 1]
+        return bool(terms) and all(has_phrase(word, text) for word in terms)
+    expected, actual = norm(expected_model), norm(actual_model)
+    family = THINKPAD.fullmatch(expected)
+    if family and family['generation'] is None:
+        return actual == expected or actual.startswith(expected + ' gen ')
+    return actual == expected
+
+
+def _matches_query_storage(phrase, category, storage):
+    if category not in UNLABELLED_STORAGE_SIZES:
+        return True
+    labelled, unlabelled = memory_mentions(norm(phrase))
+    capacities = labelled['storage_gb'] | (unlabelled & UNLABELLED_STORAGE_SIZES[category])
+    return not capacities or storage in capacities
+
+
 def evaluate(listing, search):
     category = search['category']
     specs = extract_specs(listing, category)
@@ -150,11 +244,18 @@ def evaluate(listing, search):
     rejected, risks, explanation = [], [], []
     # Negacje stanu nie oznaczają uszkodzenia.
     checked = re.sub(r'bez\s+(?:uszkodzen|wad|blokad[ay]?\s*(?:icloud|aktywacji))|brak\s+blokad[ay]?\s*(?:icloud|aktywacji)|nie\s+jest\s+uszkodzon\w*', '', text)
-    damaged = listing.condition == 'damaged' or bool(re.search(r'uszkodzon|na\s+czesci|zbity|pekniet|zalany|nie\s+dziala|brak\s+face\s*id', checked))
-    if damaged:
-        risks.append('Jawne uszkodzenie lub nieprawidłowe działanie')
+    screen_fault = SCREEN_FAULT.search(checked)
+    damage_reason = None
+    if screen_fault:
+        damage_reason = 'Usterka ekranu — brak obrazu' if screen_fault['no_image'] else 'Usterka ekranu — rozlana matryca'
+    elif listing.condition == 'damaged' or re.search(r'uszkodzon|na\s+czesci|zbity|pekniet|zalany|nie\s+dziala|brak\s+face\s*id', checked):
+        damage_reason = 'Jawne uszkodzenie lub nieprawidłowe działanie'
+    if damage_reason:
+        # Zapis i klucz porównania korzystają z tego samego stanu co ocena.
+        listing.condition = 'damaged'
+        risks.append(damage_reason)
         if not search['allow_damaged']:
-            rejected.append('Jawnie uszkodzony produkt')
+            rejected.append(damage_reason)
     if specs.get('activation_lock') == 'blokada':
         rejected.append('Informacja o blokadzie aktywacji')
     prefix = r'^(?:(?:sprzedam|now[ayoe]|oryginaln[ayoe]|apple|do)\s+){0,3}'
@@ -172,6 +273,7 @@ def evaluate(listing, search):
         rejected.append('Replika lub atrapa')
     if re.search(r'\brata\s*(?:wynosi|tylko|od|:)?\s*\d+|\d+\s*zl\s*/\s*(?:mies|msc)|tylko\s+na\s+raty', text):
         rejected.append('Podano ratę zamiast ceny zakupu')
+    comparable = not rejected
     if not search['budget_min'] <= listing.price <= search['budget_max']:
         rejected.append('Cena urządzenia poza budżetem')
     total = listing.total_cost
@@ -191,20 +293,25 @@ def evaluate(listing, search):
     for word in words(search['required_words']):
         if not has_phrase(word, text):
             rejected.append(f'Brak wymaganej frazy: {word}')
-    alternatives = [search['query']] + words(search['alternatives'])
-    query_models = [product_model(q, category) for q in alternatives]
-    query_models = [m for m in query_models if m]
-    if query_models:
-        if norm(specs.get('model')) not in [norm(m) for m in query_models]:
+    phrases = [search['query']] + words(search['alternatives'])
+    candidates = [(phrase, product_model(phrase, category)) for phrase in phrases]
+    has_recognized_model = any(model for _, model in candidates)
+    # Przy konkretnych modelach sama wzmianka o alternatywie w opisie nie wystarcza.
+    fallback_text = title if has_recognized_model else text
+    matches = [phrase for phrase, model in candidates
+               if _matches_product(phrase, model, specs.get('model'), fallback_text)]
+    if not matches:
+        if has_recognized_model:
             rejected.append('Model nie jest produktem ani wskazaną alternatywą')
-        # Jeżeli użytkownik podał konkretną wersję konsoli, sprawdzamy również wersję.
-        if category == 'consoles' and not search['alternatives']:
-            for version in ('digital', 'slim', 'pro', 'oled', 'lite'):
-                if has_phrase(version, search['query']) and not has_phrase(version, specs.get('edition', '')):
-                    rejected.append(f'Brak wymaganej wersji: {version}')
-    else:
-        if not any(all(has_phrase(w, text) for w in re.findall(r'[\w+-]+', norm(q)) if len(w) > 1) for q in alternatives):
+        else:
             rejected.append('Brak dopasowania do frazy')
+    elif not any(_matches_query_storage(phrase, category, specs.get('storage_gb')) for phrase in matches):
+        rejected.append('Pojemność inna niż podana we frazie lub nieznana')
+    # Jeżeli użytkownik podał konkretną wersję konsoli, sprawdzamy również wersję.
+    if category == 'consoles' and candidates[0][1] and not search['alternatives']:
+        for version in ('digital', 'slim', 'pro', 'oled', 'lite'):
+            if has_phrase(version, search['query']) and not has_phrase(version, specs.get('edition', '')):
+                rejected.append(f'Brak wymaganej wersji: {version}')
     for key, rule in search['requirements'].items():
         actual = specs.get(key)
         expected, op = rule['value'], rule['op']
@@ -240,7 +347,7 @@ def evaluate(listing, search):
     explanation.append(f'Znane parametry: {completeness}% (deklaracje z ogłoszenia)')
     if preferred:
         explanation.append(f'Preferencje: {len(found)}/{len(preferred)}' + (': ' + ', '.join(found) if found else ''))
-    return {'accepted': not rejected, 'rejections': rejected, 'risks': risks, 'missing': missing,
+    return {'accepted': not rejected, 'comparable': comparable, 'rejections': rejected, 'risks': risks, 'missing': missing,
             'preference_score': preference_score, 'completeness': completeness,
             'value_score': None, 'reference': None, 'explanation': explanation,
             'priority': round(completeness * .45 + preference_score * .35 - len(risks) * 12)}
@@ -250,35 +357,57 @@ def comparison_key(listing, category):
     keys = CATEGORIES[category]['comparison']
     if listing.condition == 'unknown' or any(listing.specs.get(k) is None for k in keys):
         return None
+    if category == 'laptops':
+        thinkpad = THINKPAD.fullmatch(norm(listing.specs['model']))
+        if thinkpad and thinkpad['generation'] is None:
+            return None
     return (category, listing.condition, *(norm(listing.specs[k]) for k in keys))
 
 
-def compare_prices(items, category):
+def compare_prices(items, category, history=()):
     """Minimum pięć INNYCH ofert, ta sama konfiguracja i stan; bez domyślnych kosztów."""
+    def identity(listing):
+        return listing.source, listing.external_id
+
+    latest = {identity(listing): (listing, comparable) for listing, comparable in history}
+    for listing, evaluation in items:
+        key = identity(listing)
+        if key not in latest or listing.checked_at >= latest[key][0].checked_at:
+            latest[key] = listing, evaluation.get('comparable', evaluation['accepted'])
+
     groups = defaultdict(list)
+    for listing, comparable in latest.values():
+        key = comparison_key(listing, category)
+        if key and comparable:
+            groups[key].append(listing)
+
     for listing, evaluation in items:
         key = comparison_key(listing, category)
-        if key and evaluation['accepted']:
-            groups[key].append((listing, evaluation))
-    for group in groups.values():
-        for listing, evaluation in group:
-            others = [other for other, _ in group if (other.source, other.external_id) != (listing.source, listing.external_id)]
-            if len(others) < 5:
-                continue
-            use_total = listing.total_cost is not None and all(o.total_cost is not None for o in others)
-            prices = [o.total_cost if use_total else o.price for o in others]
-            reference = median(prices)
-            price = listing.total_cost if use_total else listing.price
-            ratio = price / reference if reference else 1
-            evaluation['reference'] = {'median': reference, 'n': len(prices), 'basis': 'cena całkowita' if use_total else 'cena urządzenia bez dostawy i opłat',
-                'configuration': {k: listing.specs[k] for k in CATEGORIES[category]['comparison']},
-                'condition': listing.condition, 'offer_ids': [f'{o.source}:{o.external_id}' for o in others]}
-            if ratio < .6:
-                evaluation['risks'].append('Cena znacznie poniżej porównywalnych ofert — wymaga wyjaśnienia')
-                evaluation['value_score'] = 15
-                evaluation['priority'] -= 20
-            else:
-                evaluation['value_score'] = max(0, min(100, round(50 + (1 - ratio) * 150)))
-                evaluation['priority'] += round((evaluation['value_score'] - 50) * .2)
-            evaluation['explanation'].append(f'Mediana {len(prices)} innych ofert: {reference:.2f} zł ({evaluation["reference"]["basis"]})')
+        if not key or not evaluation['accepted']:
+            continue
+        others = [other for other in groups[key] if identity(other) != identity(listing)]
+        if len(others) < 5:
+            continue
+        use_total = listing.total_cost is not None and all(o.total_cost is not None for o in others)
+        prices = [o.total_cost if use_total else o.price for o in others]
+        reference = median(prices)
+        price = listing.total_cost if use_total else listing.price
+        ratio = price / reference if reference else 1
+        basis = 'cena całkowita' if use_total else 'cena urządzenia bez dostawy i opłat'
+        sample_from, sample_to = min(o.checked_at for o in others), max(o.checked_at for o in others)
+        price_min, price_max = min(prices), max(prices)
+        evaluation['reference'] = {'median': reference, 'n': len(prices), 'basis': basis,
+            'configuration': {k: listing.specs[k] for k in CATEGORIES[category]['comparison']},
+            'condition': listing.condition, 'offer_ids': [f'{o.source}:{o.external_id}' for o in others],
+            'sample_from': sample_from, 'sample_to': sample_to, 'price_min': price_min, 'price_max': price_max}
+        if ratio < .6:
+            evaluation['risks'].append('Cena znacznie poniżej porównywalnych ofert — wymaga wyjaśnienia')
+            evaluation['value_score'] = 15
+            evaluation['priority'] -= 20
+        else:
+            evaluation['value_score'] = max(0, min(100, round(50 + (1 - ratio) * 150)))
+            evaluation['priority'] += round((evaluation['value_score'] - 50) * .2)
+        evaluation['explanation'].append(f'Mediana {len(prices)} innych ofert: {reference:.2f} zł ({basis})')
+        evaluation['explanation'].append(f'Próba od {sample_from[:10]} do {sample_to[:10]}, '
+                                         f'zakres cen {price_min:.2f}–{price_max:.2f} zł.')
     return items

@@ -1,5 +1,16 @@
+# Local environment variables
 .env
+.env.*
+!.env.example
+
+# Python virtual environment and bytecode
 .venv/
 __pycache__/
 *.pyc
-storage/
+
+# Local application data
+/storage/
+
+# macOS files and IDE settings
+.DS_Store
+/.idea/
